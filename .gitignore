@@ -1,7 +1,16 @@
-build
+build/
+build-*/
 
-trainmodel
-tools
+repo_dump.txt
+models/
+trainmodel/
+tools/export_model.py
+CLI Inference Engine — Class Diagram.html
 
 
+*.gguf
+*.bin
+*.safetensors
 
+__pycache__/
+*.py[cod]
