@@ -119,7 +119,8 @@ StreamResult run_stream_benchmark(std::size_t array_bytes,
     std::vector<double> add_times(iterations, 0.0);
     std::vector<double> triad_times(iterations, 0.0);
 
-    std::barrier sync_point(threads);
+    Clock::time_point t_stamp{};
+    std::barrier sync_point(threads, [&]() noexcept { t_stamp = Clock::now(); });
     auto worker_fn = [&](int tid) {
         const std::size_t begin = (n * static_cast<std::size_t>(tid)) / static_cast<std::size_t>(threads);
         const std::size_t end = (n * static_cast<std::size_t>(tid + 1)) / static_cast<std::size_t>(threads);
@@ -165,7 +166,7 @@ StreamResult run_stream_benchmark(std::size_t array_bytes,
     auto dispatch = [&](OpKind op) -> double {
         current_op = op;
         sync_point.arrive_and_wait();
-        const auto t0 = Clock::now();
+        const auto t0 = t_stamp;
         switch (op) {
             case OpKind::INIT:
                 init_range(a, b, c, main_begin, main_end);
@@ -186,7 +187,7 @@ StreamResult run_stream_benchmark(std::size_t array_bytes,
                 break;
         }
         sync_point.arrive_and_wait();
-        const auto t1 = Clock::now();
+        const auto t1 = t_stamp;
         return std::chrono::duration<double>(t1 - t0).count();
     };
 
