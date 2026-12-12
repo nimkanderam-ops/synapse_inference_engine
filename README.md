@@ -4,7 +4,7 @@
 
 Project Synapse is a systems-focused inference engine designed to load local GGUF model files and generate text entirely on the CPU—linking strictly against the C++20 Standard Library and native OS APIs (Win32 / POSIX) with zero third-party runtime dependencies and zero network access.
 
-> **Current Status:** **Milestone M0 — Step M0.3 Complete** (C++20 3-target CMake build system, per-TU SIMD isolation + automated symbol check, `--verbose`-gated logging, 64B aligned allocator, and `ctest` runner active; transitioning from the initial C++ MLP CLI prototype to the GGUF Transformer engine).
+> **Current Status:** **Milestone M0 Complete (`M0.1`–`M0.4`)** — C++20 3-target build, SIMD symbol isolation, `--verbose`-gated logging, 64B aligned allocator, STREAM bandwidth harness (`36.00 GB/s` host DRAM peak), and `llama.cpp` baseline (`v(5) ≈ 1.38` on `Qwen2.5-1.5B`) verified; ready to begin **Milestone M1**.
 
 ---
 
@@ -50,7 +50,7 @@ Project Synapse is a systems-focused inference engine designed to load local GGU
 
 ## 3. Current Stage & Accomplished Work
 
-The project is currently at the start of **Milestone M0 (Foundation, Measurement & Decisions)**:
+The project has completed **Milestone M0 (Foundation, Measurement & Decisions)** and is ready to begin **Milestone M1**:
 
 - **Completed — Step M0.1 (Build System & Target Split):**
   - Restructured `CMakeLists.txt` to enforce **C++20** (`CMAKE_CXX_STANDARD 20`, extensions off), explicit source lists (no globbing), and `Release` as the default build type on single-config generators.
@@ -64,6 +64,10 @@ The project is currently at the start of **Milestone M0 (Foundation, Measurement
 - **Completed — Step M0.3 (Logging Gate & 64-Byte Aligned Allocator):**
   - Added `--verbose`-gated `SYNAPSE_LOG(...)` (`include/core/logger.hpp`, `src/core/logger.cpp`) wired through `src/main.cpp` and gated all `src/core/*` diagnostics so zero formatting or console I/O occurs when disabled.
   - Added portable 64-byte aligned allocation helpers (`include/core/aligned_mem.hpp`: `_aligned_malloc`/`_aligned_free` on Windows; 64B-rounded `std::aligned_alloc`/`std::free` on POSIX) with unit tests in `tests/test_main.cpp`.
+- **Completed — Step M0.4 (STREAM Bandwidth, `llama.cpp` Baselines & M0 Gate):**
+  - Implemented the multi-threaded STREAM micro-benchmark (`Copy`, `Scale`, `Add`, `Triad` on 256 MiB 64B-aligned arrays) and OS process/physical memory reporters in `include/bench/harness.hpp` and `src/bench/harness.cpp`, exposed via `--stream`.
+  - Measured host baseline on `Intel Core i5-13420H` (`16,013 MiB` RAM): **STREAM peak = `36.00 GB/s`**.
+  - Measured `llama.cpp` (`b13171`, `-t 6 -d 512`): `Qwen2.5-0.5B Q4_K_M` (`tg128 = 41.60 t/s`, `v(4) = 1.49`, `v(5) ≈ 1.71`); `Qwen2.5-1.5B Q4_K_M` (`tg128 = 14.80 t/s`, `v(4) = 1.23`, `v(5) ≈ 1.38`; prompt test `17.3 t/s` plain vs `18.7 t/s` `ngram-simple`, `1.08x`). Recorded full baseline & speculation gate decision in `docs/M0_BASELINE.md` (n-gram default in M5; experimental layer-skip retained for `1.5B+`).
 - **In-Place Transition Prototype:**
   - The original C++17 MLP/bag-of-words CLI (`tensor`, `layer`, `linearlayer`, `model`, `modelfactory`, `model_manager`, `inference_engine`, `tokenizer`, `CLIApp`, `output_generator`) remains wired into `synapse_core` and `synapse` so the repository stays green while M0 infrastructure is completed. It will be cleanly replaced by the GGUF Transformer core in **Milestone M1**.
 
@@ -71,14 +75,18 @@ The project is currently at the start of **Milestone M0 (Foundation, Measurement
 
 ## 4. Repository Structure (Current vs. Target)
 
-### Current Layout (As of Step M0.3)
+### Current Layout (As of Milestone M0 Complete)
 
 ```text
 CMakeLists.txt                  # C++20, 3-target build, per-TU SIMD flags, Win32 psapi, symbol check
+docs/
+  M0_BASELINE.md                # Host STREAM GB/s, llama.cpp batch/decode/ngram baselines & gate
 include/
   app/
     CLIApp.hpp                  # Interactive CLI REPL (prototype)
     output_generator.hpp        # Output formatting (prototype)
+  bench/
+    harness.hpp                 # STREAM bandwidth, process & physical memory stats
   compute/
     kernels.hpp                 # extern "C" raw-pointer kernel declarations
   core/
@@ -88,8 +96,10 @@ include/
     model.hpp, model_manager.hpp, modelfactory.hpp,
     tensor.hpp, tokenizer.hpp
 src/
-  main.cpp                      # Parses --verbose and starts CLIApp
+  main.cpp                      # Parses --verbose, --stream, --stream-mb, --threads; starts CLIApp
   app/                          # CLIApp.cpp, output_generator.cpp
+  bench/
+    harness.cpp                 # STREAM benchmark + Win32/POSIX memory queries
   compute/
     kernels_scalar.cpp          # Baseline scalar stub
     kernels_avx2.cpp            # Per-TU AVX2/FMA/F16C stub
@@ -195,6 +205,9 @@ cmake --build build
 
 # Run unit tests
 ctest --test-dir build --output-on-failure
+
+# Run STREAM memory bandwidth benchmark (256 MiB/array default)
+.\build\synapse.exe --stream
 ```
 
 ---
@@ -207,7 +220,7 @@ ctest --test-dir build --output-on-failure
 - [x] **Step M0.1 — CMake Build System & 3-Target Split:** Explicit source lists, C++20, Release default, `synapse_core`/`synapse`/`synapse_tests`, Win32 `psapi`, baseline flags without `-march=native`, per-TU SIMD flags, `extern "C"` stubs, and CTest runner.
 - [x] **Step M0.2 — SIMD Symbol Isolation Check (`tools/check_symbols.py`):** Run `nm` (MinGW/GCC) or `dumpbin` (MSVC) on SIMD object files and fail the build if any weak, COMDAT, or C++-mangled symbol is exported.
 - [x] **Step M0.3 — Logging Gate (`logger.hpp`) & Aligned Allocator (`aligned_mem.hpp`):** `--verbose`-gated `SYNAPSE_LOG()` (zero hot-loop I/O) and portable `aligned_alloc_64` / `aligned_free_64` (`_aligned_malloc` on Windows; 64B-rounded `std::aligned_alloc` on POSIX).
-- [ ] **Step M0.4 — STREAM Bandwidth & `llama.cpp` Baseline Measurements:** Measure peak DRAM GB/s ($\ge 256\text{ MB}$ Copy/Scale/Add/Triad arrays), build/run local `llama.cpp` for batch sizes $M \in \{1, 2, 4, 8\}$ (`v = time(K+1) / time(1)`), plain decode & n-gram tok/s, and record the speculation gate decision (`v > 2.0` drop layer-skip; `v <= 1.6` keep for M5; `1.6 < v <= 2.0` large models only after n-gram).
+- [x] **Step M0.4 — STREAM Bandwidth & `llama.cpp` Baseline Measurements:** Measure peak DRAM GB/s ($\ge 256\text{ MB}$ Copy/Scale/Add/Triad arrays), build/run local `llama.cpp` for batch sizes $M \in \{1, 2, 4, 8\}$ (`v = time(K+1) / time(1)`), plain decode & n-gram tok/s, and record the speculation gate decision (`v > 2.0` drop layer-skip; `v <= 1.6` keep for M5; `1.6 < v <= 2.0` large models only after n-gram).
 
 ### Milestone M1: Correct Forward Pass, Slow Is Fine (~4–6 weeks)
 *Goal: Load a local GGUF model and reproduce PyTorch FP32 activations and logits.*

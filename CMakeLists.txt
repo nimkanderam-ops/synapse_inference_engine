@@ -18,6 +18,7 @@ set(SYNAPSE_BASE_FLAGS
 )
 
 set(SYNAPSE_CORE_SOURCES
+    src/bench/harness.cpp
     src/core/inference_engine.cpp
     src/core/linearlayer.cpp
     src/core/logger.cpp

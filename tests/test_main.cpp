@@ -1,3 +1,4 @@
+#include "bench/harness.hpp"
 #include "compute/kernels.hpp"
 #include "core/aligned_mem.hpp"
 #include "core/logger.hpp"
@@ -108,6 +109,29 @@ bool test_logging_gate() {
     return true;
 }
 
+bool test_stream_and_memory_harness() {
+    const std::size_t total_ram = synapse::bench::query_total_physical_memory();
+    if (total_ram == 0) {
+        std::cerr << "[FAIL] stream_harness: total physical memory returned 0\n";
+        return false;
+    }
+
+    const auto mem = synapse::bench::query_process_memory();
+    if (mem.working_set_bytes == 0 && mem.private_bytes == 0) {
+        std::cerr << "[FAIL] stream_harness: process memory stats returned 0\n";
+        return false;
+    }
+
+    const auto res = synapse::bench::run_stream_benchmark(1024ULL * 1024ULL, 2, 0, 2);
+    if (res.copy_gb_s <= 0.0 || res.scale_gb_s <= 0.0 ||
+        res.add_gb_s <= 0.0 || res.triad_gb_s <= 0.0 ||
+        res.peak_gb_s <= 0.0 || res.threads != 2) {
+        std::cerr << "[FAIL] stream_harness: invalid STREAM bandwidth result\n";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -116,6 +140,7 @@ int main() {
     ok &= test_existing_tensor_smoke();
     ok &= test_aligned_allocator();
     ok &= test_logging_gate();
+    ok &= test_stream_and_memory_harness();
 
     if (!ok) {
         return 1;
