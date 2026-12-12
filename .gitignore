@@ -5,8 +5,8 @@ repo_dump.txt
 models/
 trainmodel/
 tools/export_model.py
-CLI Inference Engine — Class Diagram.html
-
+classdiagram.html
+IMPLEMENTATION_PLAN.md
 
 *.gguf
 *.bin
