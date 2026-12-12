@@ -4,7 +4,7 @@
 
 Project Synapse is a systems-focused inference engine designed to load local GGUF model files and generate text entirely on the CPU—linking strictly against the C++20 Standard Library and native OS APIs (Win32 / POSIX) with zero third-party runtime dependencies and zero network access.
 
-> **Current Status:** **Milestone M0 — Step M0.2 Complete** (C++20 3-target CMake build system, per-TU SIMD isolation + automated `nm`/`dumpbin` symbol check, and `ctest` runner active; transitioning from the initial C++ MLP CLI prototype to the GGUF Transformer engine).
+> **Current Status:** **Milestone M0 — Step M0.3 Complete** (C++20 3-target CMake build system, per-TU SIMD isolation + automated symbol check, `--verbose`-gated logging, 64B aligned allocator, and `ctest` runner active; transitioning from the initial C++ MLP CLI prototype to the GGUF Transformer engine).
 
 ---
 
@@ -61,6 +61,9 @@ The project is currently at the start of **Milestone M0 (Foundation, Measurement
 - **Completed — Step M0.2 (SIMD Symbol Isolation Check):**
   - Added `tools/check_symbols.py` supporting `nm` (MinGW/GCC/Clang) and `dumpbin` (MSVC) to inspect compiled SIMD object files (`synapse_simd_objs`) in a `POST_BUILD` step on `synapse_core`.
   - Fails the build if any SIMD object exports weak/COMDAT symbols, C++-mangled symbols (`_Z`, `__Z`, `?`, `$_Z`), or non-`synapse_` external symbols, ensuring AVX2/AVX-512 COMDAT code cannot leak across baseline translation units.
+- **Completed — Step M0.3 (Logging Gate & 64-Byte Aligned Allocator):**
+  - Added `--verbose`-gated `SYNAPSE_LOG(...)` (`include/core/logger.hpp`, `src/core/logger.cpp`) wired through `src/main.cpp` and gated all `src/core/*` diagnostics so zero formatting or console I/O occurs when disabled.
+  - Added portable 64-byte aligned allocation helpers (`include/core/aligned_mem.hpp`: `_aligned_malloc`/`_aligned_free` on Windows; 64B-rounded `std::aligned_alloc`/`std::free` on POSIX) with unit tests in `tests/test_main.cpp`.
 - **In-Place Transition Prototype:**
   - The original C++17 MLP/bag-of-words CLI (`tensor`, `layer`, `linearlayer`, `model`, `modelfactory`, `model_manager`, `inference_engine`, `tokenizer`, `CLIApp`, `output_generator`) remains wired into `synapse_core` and `synapse` so the repository stays green while M0 infrastructure is completed. It will be cleanly replaced by the GGUF Transformer core in **Milestone M1**.
 
@@ -68,7 +71,7 @@ The project is currently at the start of **Milestone M0 (Foundation, Measurement
 
 ## 4. Repository Structure (Current vs. Target)
 
-### Current Layout (As of Step M0.2)
+### Current Layout (As of Step M0.3)
 
 ```text
 CMakeLists.txt                  # C++20, 3-target build, per-TU SIMD flags, Win32 psapi, symbol check
@@ -78,19 +81,23 @@ include/
     output_generator.hpp        # Output formatting (prototype)
   compute/
     kernels.hpp                 # extern "C" raw-pointer kernel declarations
-  core/                         # Initial MLP prototype headers (to be replaced in M1)
-    inference_engine.hpp, layer.hpp, linearlayer.hpp,
+  core/
+    aligned_mem.hpp             # Portable aligned_alloc_64 / aligned_free_64
+    logger.hpp                  # --verbose-gated SYNAPSE_LOG macro
+    inference_engine.hpp, layer.hpp, linearlayer.hpp,   # MLP prototype headers (replaced in M1)
     model.hpp, model_manager.hpp, modelfactory.hpp,
     tensor.hpp, tokenizer.hpp
 src/
-  main.cpp
+  main.cpp                      # Parses --verbose and starts CLIApp
   app/                          # CLIApp.cpp, output_generator.cpp
   compute/
     kernels_scalar.cpp          # Baseline scalar stub
     kernels_avx2.cpp            # Per-TU AVX2/FMA/F16C stub
     kernels_avx512.cpp          # Per-TU AVX-512 stub (x86_64)
     kernels_neon.cpp            # ARM64 NEON stub
-  core/                         # Prototype MLP implementations
+  core/
+    logger.cpp                  # Thread-safe verbose log sink
+    ...                         # Prototype MLP implementations (gated via SYNAPSE_LOG)
 tests/
   test_main.cpp                 # Zero-dependency unit test runner (CTest)
 tools/
@@ -199,7 +206,7 @@ ctest --test-dir build --output-on-failure
 
 - [x] **Step M0.1 — CMake Build System & 3-Target Split:** Explicit source lists, C++20, Release default, `synapse_core`/`synapse`/`synapse_tests`, Win32 `psapi`, baseline flags without `-march=native`, per-TU SIMD flags, `extern "C"` stubs, and CTest runner.
 - [x] **Step M0.2 — SIMD Symbol Isolation Check (`tools/check_symbols.py`):** Run `nm` (MinGW/GCC) or `dumpbin` (MSVC) on SIMD object files and fail the build if any weak, COMDAT, or C++-mangled symbol is exported.
-- [ ] **Step M0.3 — Logging Gate (`logger.hpp`) & Aligned Allocator (`aligned_mem.hpp`):** `--verbose`-gated `SYNAPSE_LOG()` (zero hot-loop I/O) and portable `aligned_alloc_64` / `aligned_free_64` (`_aligned_malloc` on Windows; 64B-rounded `std::aligned_alloc` on POSIX).
+- [x] **Step M0.3 — Logging Gate (`logger.hpp`) & Aligned Allocator (`aligned_mem.hpp`):** `--verbose`-gated `SYNAPSE_LOG()` (zero hot-loop I/O) and portable `aligned_alloc_64` / `aligned_free_64` (`_aligned_malloc` on Windows; 64B-rounded `std::aligned_alloc` on POSIX).
 - [ ] **Step M0.4 — STREAM Bandwidth & `llama.cpp` Baseline Measurements:** Measure peak DRAM GB/s ($\ge 256\text{ MB}$ Copy/Scale/Add/Triad arrays), build/run local `llama.cpp` for batch sizes $M \in \{1, 2, 4, 8\}$ (`v = time(K+1) / time(1)`), plain decode & n-gram tok/s, and record the speculation gate decision (`v > 2.0` drop layer-skip; `v <= 1.6` keep for M5; `1.6 < v <= 2.0` large models only after n-gram).
 
 ### Milestone M1: Correct Forward Pass, Slow Is Fine (~4–6 weeks)

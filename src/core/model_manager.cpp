@@ -1,5 +1,5 @@
 #include "core/model_manager.hpp"
-#include <iostream>
+#include "core/logger.hpp"
 #include <stdexcept>
 
 void ModelManager::loadModel(const std::string& filepath)
@@ -7,17 +7,17 @@ void ModelManager::loadModel(const std::string& filepath)
     
     if(model)
     {
-        std::cout << "[SYSTEM] Destroying previous model...\n";
+        SYNAPSE_LOG("[SYSTEM] Destroying previous model...");
         model.reset();
     }
 
-    std::cout << "[SYSTEM] Loading model from: " << filepath << "\n";
+    SYNAPSE_LOG("[SYSTEM] Loading model from: " << filepath);
 
     
     auto layers = ModelFactory::buildnetwork(filepath);
     model = std::make_unique<Model>(std::move(layers));
 
-    std::cout << "[SYSTEM] Model loaded successfully. (" << model->getLayerCount() << " layers)\n";
+    SYNAPSE_LOG("[SYSTEM] Model loaded successfully. (" << model->getLayerCount() << " layers)");
 }
 
 void ModelManager::destroyModel()
@@ -25,11 +25,11 @@ void ModelManager::destroyModel()
     if(model)
     {
         model.reset();
-        std::cout << "[SYSTEM] Model destroyed.\n";
+        SYNAPSE_LOG("[SYSTEM] Model destroyed.");
     }
     else
     {
-        std::cout << "[SYSTEM] No model loaded.\n";
+        SYNAPSE_LOG("[SYSTEM] No model loaded.");
     }
 }
 

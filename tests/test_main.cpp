@@ -1,8 +1,14 @@
 #include "compute/kernels.hpp"
+#include "core/aligned_mem.hpp"
+#include "core/logger.hpp"
 #include "core/tensor.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <iostream>
+#include <sstream>
 
 namespace {
 
@@ -34,12 +40,82 @@ bool test_existing_tensor_smoke() {
     return check_near(data[0], 2.0f, 1e-6f, "existing_tensor_smoke");
 }
 
+bool test_aligned_allocator() {
+    if (synapse::aligned_alloc_64(0) != nullptr) {
+        std::cerr << "[FAIL] aligned_allocator: size 0 must return nullptr\n";
+        return false;
+    }
+    synapse::aligned_free_64(nullptr);
+
+    const std::size_t sizes[] = {1, 17, 64, 65, 4096, 1024 * 1024};
+    for (std::size_t sz : sizes) {
+        void* ptr = synapse::aligned_alloc_64(sz);
+        if (ptr == nullptr) {
+            std::cerr << "[FAIL] aligned_allocator: allocation failed for " << sz << " bytes\n";
+            return false;
+        }
+        if (!synapse::is_aligned_64(ptr)) {
+            std::cerr << "[FAIL] aligned_allocator: pointer not 64-byte aligned for "
+                      << sz << " bytes\n";
+            synapse::aligned_free_64(ptr);
+            return false;
+        }
+        std::memset(ptr, 0xA5, sz);
+        const auto* bytes = static_cast<const std::uint8_t*>(ptr);
+        if (bytes[0] != 0xA5 || bytes[sz - 1] != 0xA5) {
+            std::cerr << "[FAIL] aligned_allocator: memory write/read mismatch\n";
+            synapse::aligned_free_64(ptr);
+            return false;
+        }
+        synapse::aligned_free_64(ptr);
+    }
+    return true;
+}
+
+bool test_logging_gate() {
+    std::ostringstream oss;
+    synapse::set_log_stream(&oss);
+    synapse::set_verbose(false);
+
+    if (synapse::is_verbose()) {
+        std::cerr << "[FAIL] logging_gate: expected verbose=false\n";
+        synapse::set_log_stream(nullptr);
+        return false;
+    }
+
+    int eval_count = 0;
+    auto side_effect = [&]() -> const char* {
+        ++eval_count;
+        return "secret";
+    };
+
+    SYNAPSE_LOG("hidden " << side_effect());
+    if (eval_count != 0 || !oss.str().empty()) {
+        std::cerr << "[FAIL] logging_gate: logged or evaluated expression while verbose=false\n";
+        synapse::set_log_stream(nullptr);
+        return false;
+    }
+
+    synapse::set_verbose(true);
+    SYNAPSE_LOG("visible " << side_effect() << " " << 42);
+    synapse::set_verbose(false);
+    synapse::set_log_stream(nullptr);
+
+    if (eval_count != 1 || oss.str() != "visible secret 42\n") {
+        std::cerr << "[FAIL] logging_gate: unexpected output '" << oss.str() << "'\n";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
     bool ok = true;
     ok &= test_scalar_kernel_stub();
     ok &= test_existing_tensor_smoke();
+    ok &= test_aligned_allocator();
+    ok &= test_logging_gate();
 
     if (!ok) {
         return 1;

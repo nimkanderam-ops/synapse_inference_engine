@@ -1,7 +1,7 @@
 #include "core/tokenizer.hpp"
+#include "core/logger.hpp"
 #include <fstream>
 #include <sstream>
-#include <iostream>
 #include <stdexcept>
 #include <algorithm>
 #include <cctype>
@@ -31,7 +31,7 @@ void Tokenizer::loadVocab(const std::string& filepath)
     auto padIt = wordToId.find("<pad>");
     if(padIt != wordToId.end()) padId = padIt->second;
 
-    std::cout << "[SYSTEM] Vocabulary loaded: " << vocabSize << " words\n";
+    SYNAPSE_LOG("[SYSTEM] Vocabulary loaded: " << vocabSize << " words");
 }
 
 Tensor Tokenizer::encode(const std::string& text) const
@@ -68,7 +68,7 @@ Tensor Tokenizer::encode(const std::string& text) const
         }
     }
 
-    std::cout << "[SYSTEM] Tokenized: " << tokenCount << " known tokens\n";
+    SYNAPSE_LOG("[SYSTEM] Tokenized: " << tokenCount << " known tokens");
     return Tensor({1, vocabSize}, bow);
 }
 

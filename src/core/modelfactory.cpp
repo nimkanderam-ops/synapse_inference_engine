@@ -1,7 +1,7 @@
 #include "core/modelfactory.hpp"
+#include "core/logger.hpp"
 #include <fstream>
 #include <stdexcept>
-#include <iostream>
 
 std::vector<std::unique_ptr<layer>> ModelFactory::buildnetwork(const std::string& filepath)
 {
@@ -13,7 +13,7 @@ std::vector<std::unique_ptr<layer>> ModelFactory::buildnetwork(const std::string
 
     int num_layers;
     file.read(reinterpret_cast<char*>(&num_layers), sizeof(int));
-    std::cout << "[SYSTEM] Factory assembling network with " << num_layers << " layers\n";
+    SYNAPSE_LOG("[SYSTEM] Factory assembling network with " << num_layers << " layers");
 
     std::vector<std::unique_ptr<layer>> network;
 
@@ -29,7 +29,7 @@ std::vector<std::unique_ptr<layer>> ModelFactory::buildnetwork(const std::string
         
         const char* act_names[] = {"None", "ReLU", "Sigmoid", "Softmax", "Tanh"};
         const char* act_name = (act_type >= 0 && act_type <= 4) ? act_names[act_type] : "Unknown";
-        std::cout << "  Layer " << i + 1 << ": " << in_size << "x" << out_size << " [" << act_name << "]\n";
+        SYNAPSE_LOG("  Layer " << i + 1 << ": " << in_size << "x" << out_size << " [" << act_name << "]");
 
         int weight_count = in_size * out_size;
         std::vector<float> weightdata(weight_count);

@@ -20,6 +20,7 @@ set(SYNAPSE_BASE_FLAGS
 set(SYNAPSE_CORE_SOURCES
     src/core/inference_engine.cpp
     src/core/linearlayer.cpp
+    src/core/logger.cpp
     src/core/model.cpp
     src/core/modelfactory.cpp
     src/core/model_manager.cpp
