@@ -4,7 +4,7 @@
 
 Project Synapse is a systems-focused inference engine designed to load local GGUF model files and generate text entirely on the CPU—linking strictly against the C++20 Standard Library and native OS APIs (Win32 / POSIX) with zero third-party runtime dependencies and zero network access.
 
-> **Current Status:** **Milestone M0 — Step M0.1 Complete** (C++20 3-target CMake build system, per-TU SIMD isolation setup, and `ctest` runner active; transitioning from the initial C++ MLP CLI prototype to the GGUF Transformer engine).
+> **Current Status:** **Milestone M0 — Step M0.2 Complete** (C++20 3-target CMake build system, per-TU SIMD isolation + automated `nm`/`dumpbin` symbol check, and `ctest` runner active; transitioning from the initial C++ MLP CLI prototype to the GGUF Transformer engine).
 
 ---
 
@@ -58,6 +58,9 @@ The project is currently at the start of **Milestone M0 (Foundation, Measurement
   - Configured strict baseline compiler flags (`-O3 -Wall -Wextra -Wpedantic` on GCC/Clang; `/O2 /W4` on MSVC) with **no `-march=native`** and **no global `/arch:AVX2`**, plus `psapi` linkage on Windows.
   - Isolated per-translation-unit SIMD flags on `src/compute/kernels_avx2.cpp` (`-mavx2 -mfma -mf16c` / `/arch:AVX2`) and `src/compute/kernels_avx512.cpp` (`-mavx512f -mavx512bw -mavx512dq -mavx512vl -mfma` / `/arch:AVX512`), backed by `extern "C"` raw-pointer interfaces in `include/compute/kernels.hpp`.
   - Added a zero-dependency C++ test runner (`tests/test_main.cpp`) verified passing via `ctest`.
+- **Completed — Step M0.2 (SIMD Symbol Isolation Check):**
+  - Added `tools/check_symbols.py` supporting `nm` (MinGW/GCC/Clang) and `dumpbin` (MSVC) to inspect compiled SIMD object files (`synapse_simd_objs`) in a `POST_BUILD` step on `synapse_core`.
+  - Fails the build if any SIMD object exports weak/COMDAT symbols, C++-mangled symbols (`_Z`, `__Z`, `?`, `$_Z`), or non-`synapse_` external symbols, ensuring AVX2/AVX-512 COMDAT code cannot leak across baseline translation units.
 - **In-Place Transition Prototype:**
   - The original C++17 MLP/bag-of-words CLI (`tensor`, `layer`, `linearlayer`, `model`, `modelfactory`, `model_manager`, `inference_engine`, `tokenizer`, `CLIApp`, `output_generator`) remains wired into `synapse_core` and `synapse` so the repository stays green while M0 infrastructure is completed. It will be cleanly replaced by the GGUF Transformer core in **Milestone M1**.
 
@@ -65,10 +68,10 @@ The project is currently at the start of **Milestone M0 (Foundation, Measurement
 
 ## 4. Repository Structure (Current vs. Target)
 
-### Current Layout (As of Step M0.1)
+### Current Layout (As of Step M0.2)
 
 ```text
-CMakeLists.txt                  # C++20, 3-target build, per-TU SIMD flags, Win32 psapi
+CMakeLists.txt                  # C++20, 3-target build, per-TU SIMD flags, Win32 psapi, symbol check
 include/
   app/
     CLIApp.hpp                  # Interactive CLI REPL (prototype)
@@ -90,6 +93,8 @@ src/
   core/                         # Prototype MLP implementations
 tests/
   test_main.cpp                 # Zero-dependency unit test runner (CTest)
+tools/
+  check_symbols.py              # Post-build SIMD object symbol isolation check
 ```
 
 ### Target Layout (Full Engine M0–M6)
@@ -193,7 +198,7 @@ ctest --test-dir build --output-on-failure
 *Goal: A building C++20 project, baseline numbers from `llama.cpp`, and data-driven speculation decisions.*
 
 - [x] **Step M0.1 — CMake Build System & 3-Target Split:** Explicit source lists, C++20, Release default, `synapse_core`/`synapse`/`synapse_tests`, Win32 `psapi`, baseline flags without `-march=native`, per-TU SIMD flags, `extern "C"` stubs, and CTest runner.
-- [ ] **Step M0.2 — SIMD Symbol Isolation Check (`tools/check_symbols.py`):** Run `nm` (MinGW/GCC) or `dumpbin` (MSVC) on SIMD object files and fail the build if any weak, COMDAT, or C++-mangled symbol is exported.
+- [x] **Step M0.2 — SIMD Symbol Isolation Check (`tools/check_symbols.py`):** Run `nm` (MinGW/GCC) or `dumpbin` (MSVC) on SIMD object files and fail the build if any weak, COMDAT, or C++-mangled symbol is exported.
 - [ ] **Step M0.3 — Logging Gate (`logger.hpp`) & Aligned Allocator (`aligned_mem.hpp`):** `--verbose`-gated `SYNAPSE_LOG()` (zero hot-loop I/O) and portable `aligned_alloc_64` / `aligned_free_64` (`_aligned_malloc` on Windows; 64B-rounded `std::aligned_alloc` on POSIX).
 - [ ] **Step M0.4 — STREAM Bandwidth & `llama.cpp` Baseline Measurements:** Measure peak DRAM GB/s ($\ge 256\text{ MB}$ Copy/Scale/Add/Triad arrays), build/run local `llama.cpp` for batch sizes $M \in \{1, 2, 4, 8\}$ (`v = time(K+1) / time(1)`), plain decode & n-gram tok/s, and record the speculation gate decision (`v > 2.0` drop layer-skip; `v <= 1.6` keep for M5; `1.6 < v <= 2.0` large models only after n-gram).
 
