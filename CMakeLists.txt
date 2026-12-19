@@ -19,14 +19,14 @@ set(SYNAPSE_BASE_FLAGS
 
 set(SYNAPSE_CORE_SOURCES
     src/bench/harness.cpp
-    src/core/inference_engine.cpp
-    src/core/linearlayer.cpp
+    src/core/arch_registry.cpp
+    src/core/arena.cpp
+    src/core/gguf.cpp
     src/core/logger.cpp
-    src/core/model.cpp
-    src/core/modelfactory.cpp
     src/core/model_manager.cpp
+    src/core/ops_scalar.cpp
+    src/core/state_cache.cpp
     src/core/tensor.cpp
-    src/core/tokenizer.cpp
     src/compute/kernels_scalar.cpp
 )
 
@@ -100,8 +100,6 @@ endif()
 
 add_executable(synapse
     src/main.cpp
-    src/app/CLIApp.cpp
-    src/app/output_generator.cpp
 )
 target_link_libraries(synapse PRIVATE synapse_core)
 target_compile_options(synapse PRIVATE ${SYNAPSE_BASE_FLAGS})
@@ -109,6 +107,10 @@ target_compile_options(synapse PRIVATE ${SYNAPSE_BASE_FLAGS})
 enable_testing()
 add_executable(synapse_tests
     tests/test_main.cpp
+    tests/test_arena_tensor.cpp
+    tests/test_gguf_loader.cpp
+    tests/test_model_state.cpp
+    tests/test_ops_parity.cpp
 )
 target_link_libraries(synapse_tests PRIVATE synapse_core)
 target_compile_options(synapse_tests PRIVATE ${SYNAPSE_BASE_FLAGS})

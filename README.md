@@ -4,7 +4,7 @@
 
 Project Synapse is a systems-focused inference engine designed to load local GGUF model files and generate text entirely on the CPU—linking strictly against the C++20 Standard Library and native OS APIs (Win32 / POSIX) with zero third-party runtime dependencies and zero network access.
 
-> **Current Status:** **Milestone M0 Complete (`M0.1`–`M0.4`)** — C++20 3-target build, SIMD symbol isolation, `--verbose`-gated logging, 64B aligned allocator, STREAM bandwidth harness (`36.00 GB/s` host DRAM peak), and `llama.cpp` baseline (`v(5) ≈ 1.38` on `Qwen2.5-1.5B`) verified; ready to begin **Milestone M1**.
+> **Current Status:** **Milestone M1 Complete (`M1.1`–`M1.5`) — Tier 1 Parity PASSED on Both Models** (`Qwen2.5-0.5B-Instruct FP16`: `max_layer_L2 = 2.81e-5`, `top1 = 7/7`, `max_KL = 3.06e-8`; `SmolLM2-135M-Instruct FP16`: `max_layer_L2 = 5.33e-6`, `top1 = 7/7`, `max_KL = 5.10e-8`). Ready to begin **Milestone M2** (Unicode tables, byte-level BPE tokenizer, sampler & working offline chatbot).
 
 ---
 
@@ -50,7 +50,7 @@ Project Synapse is a systems-focused inference engine designed to load local GGU
 
 ## 3. Current Stage & Accomplished Work
 
-The project has completed **Milestone M0 (Foundation, Measurement & Decisions)** and is ready to begin **Milestone M1**:
+The project has completed **Milestone M0** and **Milestone M1 (`M1.1`–`M1.5`)** and is ready to begin **Milestone M2**:
 
 - **Completed — Step M0.1 (Build System & Target Split):**
   - Restructured `CMakeLists.txt` to enforce **C++20** (`CMAKE_CXX_STANDARD 20`, extensions off), explicit source lists (no globbing), and `Release` as the default build type on single-config generators.
@@ -68,36 +68,57 @@ The project has completed **Milestone M0 (Foundation, Measurement & Decisions)**
   - Implemented the multi-threaded STREAM micro-benchmark (`Copy`, `Scale`, `Add`, `Triad` on 256 MiB 64B-aligned arrays) and OS process/physical memory reporters in `include/bench/harness.hpp` and `src/bench/harness.cpp`, exposed via `--stream`.
   - Measured host baseline on `Intel Core i5-13420H` (`16,013 MiB` RAM): **STREAM peak = `36.00 GB/s`**.
   - Measured `llama.cpp` (`b13171`, `-t 6 -d 512`): `Qwen2.5-0.5B Q4_K_M` (`tg128 = 41.60 t/s`, `v(4) = 1.49`, `v(5) ≈ 1.71`); `Qwen2.5-1.5B Q4_K_M` (`tg128 = 14.80 t/s`, `v(4) = 1.23`, `v(5) ≈ 1.38`; prompt test `17.3 t/s` plain vs `18.7 t/s` `ngram-simple`, `1.08x`). Recorded full baseline & speculation gate decision in `docs/M0_BASELINE.md` (n-gram default in M5; experimental layer-skip retained for `1.5B+`).
-- **In-Place Transition Prototype:**
-  - The original C++17 MLP/bag-of-words CLI (`tensor`, `layer`, `linearlayer`, `model`, `modelfactory`, `model_manager`, `inference_engine`, `tokenizer`, `CLIApp`, `output_generator`) remains wired into `synapse_core` and `synapse` so the repository stays green while M0 infrastructure is completed. It will be cleanly replaced by the GGUF Transformer core in **Milestone M1**.
+- **Completed — Step M1.1 (`DType`, Block Structs, Zero-Alloc `Tensor` View & `MemoryArena`):**
+  - Added `include/core/dtype.hpp` (`FP32`, `BF16`, `FP16`, `Q8_0`, `Q4_0`, `Q4_K`, `Q5_K`, `Q6_K`, `Q8_K`, `INT32`) with `static_assert`-checked block structs (`18`, `34`, `144`, `176`, `210`, `292` B) and overflow-/alignment-checked `dtype_row_bytes`.
+  - Added `include/core/arena.hpp` & `src/core/arena.cpp` implementing a single 64B-aligned two-region bump arena (persistent + per-step scratch with `checkpoint()`, `restore()`, `reset_step()`, high-water tracking, and move-only RAII).
+  - Replaced `include/core/tensor.hpp` & `src/core/tensor.cpp` with a value-type, fixed-rank, non-owning `synapse::Tensor` view (`view`, `slice`, `row`, `byte_offset`, `is_contiguous`, unit inner stride, `[out_features, in_features]` convention) and added `tests/test_arena_tensor.cpp`.
+  - Removed the legacy MLP prototype sources/headers (clean break: one `Tensor` API, one model path).
+- **Completed — Step M1.2 (Native GGUF v2/v3 Parser & 64-Bit File Mapping):**
+  - Added `include/core/gguf.hpp` & `src/core/gguf.cpp` with 64-bit `MappedFile` (Win32 `CreateFileW`/`GetFileSizeEx`/`MapViewOfFile` & POSIX `mmap`, plus `--no-mmap` chunked `aligned_alloc_64` reads and `prefetch()` hint).
+  - Implemented bounds-checked GGUF v2/v3 parsing (`std::memcpy` unaligned reads, full KV types, `general.alignment`), reversed `ne[]` → C-order `[out_features, in_features]` tensor binding, strict GGML→`DType` mapping, index-based tied `output.weight` alias, zero-alloc transparent string-view lookup, and `ModelConfig` extraction.
+  - Added `tests/test_gguf_loader.cpp` covering valid `mmap`/`--no-mmap` v2/v3 loads, move safety, and malformed/overflow error cases.
+- **Completed — Step M1.3 (`ExecParams`, `StateCache`, `ArchRegistry` & Load Fit Check):**
+  - Added `include/core/exec_params.hpp` (`std::array<uint64_t, 2> layer_mask`, `KVWritePolicy`, `DraftHeadMode`, `compute_all_logits`).
+  - Added `include/core/state_cache.hpp` & `src/core/state_cache.cpp` (flat 64B-aligned `K`/`V` cache in `FP16`/`FP32` with `snapshot()`, `commit()`, `rollback()`, and overflow-safe `estimate_bytes()`).
+  - Added `include/core/model.hpp`, `include/core/arch_registry.hpp`/`src/core/arch_registry.cpp` (`llama`, `qwen2`, `mistral`, `smollm`, `tinyllama` builder with strict shape/GQA checks), `include/core/model_manager.hpp`/`src/core/model_manager.cpp` (RAM fit check + suggested context length), and `tests/test_model_state.cpp`.
+- **Completed — Step M1.4 (Scalar Ops & Tiled Online-Softmax Attention):**
+  - Added `include/core/ops.hpp` & `src/core/ops_scalar.cpp`: `std::bit_cast` IEEE-754 FP16/BF16 conversions, row dequantizers, `embedding`, `matmul` (`FP32`/`FP16`/`BF16`), `rmsnorm`, `layernorm`, `rope` (interleaved, half-split, Llama-3 scaling), `softmax`, `silu`, `gelu`, `add`/`add_bias`, `mul`, `scale`, `transpose_2d`, `concat_last_dim`, `causal_mask`, head-by-head tiled online-softmax GQA attention (`B_c = 64`), and chunked-prefill `forward()`.
+- **Completed — Step M1.5 (Tier 1 PyTorch FP32 Parity Gate — PASSED on Both Models):**
+  - Added `tools/dump_pytorch_ref.py` (`--from-gguf` exact weight loader + pre-`output_norm` forward hooks + Llama Q/K RoPE permutation), `tools/compare_gguf_hf.py` (GGUF-vs-HF diagnostic), and `tests/test_ops_parity.cpp` (`synapse_tests --parity <model.gguf> <ref.synref>`).
+  - **`Qwen2.5-0.5B-Instruct` (`FP16`, `qwen2`, 24 layers, `d_model=896`, GQA `14/2`, `vocab=151,936`, NeoX half-split RoPE, QKV bias, untied head):** `L0 pos0_L2 = 1.60e-6`, `L0 pos1_L2 = 3.41e-6`, **`max_layer_L2 = 2.81e-5`**, **`top1 = 7/7`**, **`max_KL = 3.06e-8`** — **[PASS]**.
+  - **`SmolLM2-135M-Instruct` (`FP16`, `llama`, 30 layers, `d_model=576`, GQA `9/3`, `vocab=49,152`, interleaved RoPE, no bias, tied embeddings):** `L0 pos0_L2 = 9.83e-7`, `L0 pos1_L2 = 1.16e-6`, **`max_layer_L2 = 5.33e-6`**, **`top1 = 7/7`**, **`max_KL = 5.10e-8`** — **[PASS]**.
+  - *(Also fixed GGUF spec bug caught by the real model load: `attention.head_count` / `attention.head_count_kv` in `src/core/gguf.cpp`.)*
 
 ---
 
 ## 4. Repository Structure (Current vs. Target)
 
-### Current Layout (As of Milestone M0 Complete)
+### Current Layout (As of Milestone M1 Complete)
 
 ```text
 CMakeLists.txt                  # C++20, 3-target build, per-TU SIMD flags, Win32 psapi, symbol check
 docs/
   M0_BASELINE.md                # Host STREAM GB/s, llama.cpp batch/decode/ngram baselines & gate
 include/
-  app/
-    CLIApp.hpp                  # Interactive CLI REPL (prototype)
-    output_generator.hpp        # Output formatting (prototype)
   bench/
     harness.hpp                 # STREAM bandwidth, process & physical memory stats
   compute/
     kernels.hpp                 # extern "C" raw-pointer kernel declarations
   core/
     aligned_mem.hpp             # Portable aligned_alloc_64 / aligned_free_64
+    arch_registry.hpp           # general.architecture -> graph builder registry
+    arena.hpp                   # Two-region 64B-aligned MemoryArena
+    dtype.hpp                   # DType enum, GGML block structs, static_asserts
+    exec_params.hpp             # ExecParams, KVWritePolicy, DraftHeadMode, 128-layer mask
+    gguf.hpp                    # GGUF v2/v3 parser + 64-bit MappedFile wrapper
     logger.hpp                  # --verbose-gated SYNAPSE_LOG macro
-    inference_engine.hpp, layer.hpp, linearlayer.hpp,   # MLP prototype headers (replaced in M1)
-    model.hpp, model_manager.hpp, modelfactory.hpp,
-    tensor.hpp, tokenizer.hpp
+    model.hpp                   # Shape-parameterized Transformer graph descriptor
+    model_manager.hpp           # Lifecycle + load-time physical RAM fit check
+    ops.hpp                     # Stateless FP32/FP16/BF16 ops, tiled attention, forward()
+    state_cache.hpp             # Flat preallocated KV cache (FP16 / FP32)
+    tensor.hpp                  # Fixed-rank zero-alloc non-owning Tensor view
 src/
-  main.cpp                      # Parses --verbose, --stream, --stream-mb, --threads; starts CLIApp
-  app/                          # CLIApp.cpp, output_generator.cpp
+  main.cpp                      # Parses --verbose, --stream, --stream-mb, --threads
   bench/
     harness.cpp                 # STREAM benchmark + Win32/POSIX memory queries
   compute/
@@ -106,12 +127,24 @@ src/
     kernels_avx512.cpp          # Per-TU AVX-512 stub (x86_64)
     kernels_neon.cpp            # ARM64 NEON stub
   core/
+    arch_registry.cpp           # Llama-style builder (Llama, Qwen2, Mistral, SmolLM, TinyLlama)
+    arena.cpp                   # MemoryArena implementation
+    gguf.cpp                    # GGUF parser + Win32/POSIX mapping implementation
     logger.cpp                  # Thread-safe verbose log sink
-    ...                         # Prototype MLP implementations (gated via SYNAPSE_LOG)
+    model_manager.cpp           # Load/unload + fit check with suggested context length
+    ops_scalar.cpp              # Scalar ops + tiled online-softmax attention + forward()
+    state_cache.cpp             # StateCache implementation
+    tensor.cpp                  # Tensor view implementation
 tests/
-  test_main.cpp                 # Zero-dependency unit test runner (CTest)
+  test_main.cpp                 # Zero-dependency test runner (+ --parity <gguf> <synref>)
+  test_arena_tensor.cpp         # DType, MemoryArena & Tensor view unit tests
+  test_gguf_loader.cpp          # GGUF v2/v3 & malformed-input unit tests
+  test_model_state.cpp          # ExecParams, StateCache, ArchRegistry & fit-check tests
+  test_ops_parity.cpp           # Scalar ops, tiled attention & synthetic/fixture parity tests
 tools/
   check_symbols.py              # Post-build SIMD object symbol isolation check
+  compare_gguf_hf.py            # Offline GGUF-vs-HF weight & metadata diagnostic
+  dump_pytorch_ref.py           # Offline PyTorch FP32 .synref dump exporter (--from-gguf)
 ```
 
 ### Target Layout (Full Engine M0–M6)
@@ -225,11 +258,11 @@ ctest --test-dir build --output-on-failure
 ### Milestone M1: Correct Forward Pass, Slow Is Fine (~4–6 weeks)
 *Goal: Load a local GGUF model and reproduce PyTorch FP32 activations and logits.*
 
-- [ ] **Step M1.1 — `DType`, Block Structs, Zero-Alloc `Tensor` View & `MemoryArena`:** Implement `DType` (`FP32`, `BF16`, `FP16`, `Q8_0`, `Q4_0`, `Q4_K`, `Q5_K`, `Q6_K`, `Q8_K`, `INT32` with `static_assert(sizeof(...))`), `Tensor` views (`view`, `slice`, `row`, `is_contiguous`), two-region `MemoryArena`, and `test_arena_tensor.cpp`.
-- [ ] **Step M1.2 — Native GGUF v2/v3 Parser & 64-Bit Mapping (`gguf.hpp`):** Parse metadata/hyperparameters, reverse `ne[]` shapes, alias tied `output.weight`, handle mixed dtypes loudly, respect `general.alignment`, 64-bit `CreateFileW`/`MapViewOfFile` & `mmap` + `--no-mmap`, and `test_gguf_loader.cpp`.
-- [ ] **Step M1.3 — `ExecParams`, `StateCache`, Architecture Registry & Fit Check:** Lock `ExecParams` (`pos`, `seq_len`, `kv_len`, `std::array<uint64_t, 2> layer_mask`, `kv_write_policy`, `draft_head_mode`, `compute_all_logits`), flat `StateCache`, Llama-style graph builder (covering Llama 2/3, Qwen2/2.5, Mistral, SmolLM, TinyLlama), physical RAM fit check, and removal of the legacy MLP prototype.
-- [ ] **Step M1.4 — Single-Thread Scalar Ops & Tiled Online-Softmax Attention:** `Embedding` (with `std::bit_cast` FP16/BF16 row dequantizers), `MatMul`, `RMSNorm`, `LayerNorm`, `RoPE` (interleaved, half-split, Llama-3 scaling), `Softmax`, `SiLU`, `GELU`, `Add`, `Mul`, `Scale`, `Transpose`, `Concat`, `CausalMask`, and head-by-head tiled online-softmax GQA attention ($\le 512$ chunked prefill).
-- [ ] **Step M1.5 — Tier 1 PyTorch FP32 Parity Gate (`dump_pytorch_ref.py` & `test_ops_parity.cpp`):** Verify `Qwen2.5-0.5B` and `SmolLM2-135M` (accounting for `convert_hf_to_gguf` Q/K permutation) within per-layer normalized L2 $\le 10^{-4}$, 100% top-1 agreement, and $\text{KL} < 10^{-5}$.
+- [x] **Step M1.1 — `DType`, Block Structs, Zero-Alloc `Tensor` View & `MemoryArena`:** Implement `DType` (`FP32`, `BF16`, `FP16`, `Q8_0`, `Q4_0`, `Q4_K`, `Q5_K`, `Q6_K`, `Q8_K`, `INT32` with `static_assert(sizeof(...))`), `Tensor` views (`view`, `slice`, `row`, `is_contiguous`), two-region `MemoryArena`, and `test_arena_tensor.cpp`.
+- [x] **Step M1.2 — Native GGUF v2/v3 Parser & 64-Bit Mapping (`gguf.hpp`):** Parse metadata/hyperparameters, reverse `ne[]` shapes, alias tied `output.weight`, handle mixed dtypes loudly, respect `general.alignment`, 64-bit `CreateFileW`/`MapViewOfFile` & `mmap` + `--no-mmap`, and `test_gguf_loader.cpp`.
+- [x] **Step M1.3 — `ExecParams`, `StateCache`, Architecture Registry & Fit Check:** Lock `ExecParams` (`pos`, `seq_len`, `kv_len`, `std::array<uint64_t, 2> layer_mask`, `kv_write_policy`, `draft_head_mode`, `compute_all_logits`), flat `StateCache`, Llama-style graph builder (covering Llama 2/3, Qwen2/2.5, Mistral, SmolLM, TinyLlama), physical RAM fit check, and removal of the legacy MLP prototype.
+- [x] **Step M1.4 — Single-Thread Scalar Ops & Tiled Online-Softmax Attention:** `Embedding` (with `std::bit_cast` FP16/BF16 row dequantizers), `MatMul`, `RMSNorm`, `LayerNorm`, `RoPE` (interleaved, half-split, Llama-3 scaling), `Softmax`, `SiLU`, `GELU`, `Add`, `Mul`, `Scale`, `Transpose`, `Concat`, `CausalMask`, and head-by-head tiled online-softmax GQA attention ($\le 512$ chunked prefill).
+- [x] **Step M1.5 — Tier 1 PyTorch FP32 Parity Gate (`dump_pytorch_ref.py` & `test_ops_parity.cpp`):** **PASSED** on `Qwen2.5-0.5B` (`FP16`, `max_layer_L2 = 2.81e-5`, `top1 = 7/7`, `max_KL = 3.06e-8`) and `SmolLM2-135M` (`FP16`, `max_layer_L2 = 5.33e-6`, `top1 = 7/7`, `max_KL = 5.10e-8`).
 
 ### Milestone M2: Tokenizer, Sampler & Working Chatbot — v1 Complete (~3–4 weeks)
 *Goal: Type text, get text back, fully offline.*

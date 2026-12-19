@@ -2,14 +2,23 @@
 #include "compute/kernels.hpp"
 #include "core/aligned_mem.hpp"
 #include "core/logger.hpp"
-#include "core/tensor.hpp"
 
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+bool run_arena_tensor_tests();
+bool run_gguf_loader_tests();
+bool run_model_state_tests();
+bool run_ops_parity_tests();
+bool verify_tier1_fixture(const std::string& gguf_path, const std::string& synref_path);
 
 namespace {
 
@@ -29,21 +38,15 @@ bool test_scalar_kernel_stub() {
     return check_near(dot, 13.5f, 1e-6f, "scalar_kernel_stub");
 }
 
-bool test_existing_tensor_smoke() {
-    const Tensor x({1, 2}, {1.5f, -2.0f});
-    const Tensor w({2, 1}, {2.0f, 0.5f});
-    const Tensor y = x.matmul(w);
-    const auto& data = y.getdata();
-    if (data.size() != 1) {
-        std::cerr << "[FAIL] existing_tensor_smoke: unexpected output size\n";
-        return false;
-    }
-    return check_near(data[0], 2.0f, 1e-6f, "existing_tensor_smoke");
-}
-
 bool test_aligned_allocator() {
     if (synapse::aligned_alloc_64(0) != nullptr) {
         std::cerr << "[FAIL] aligned_allocator: size 0 must return nullptr\n";
+        return false;
+    }
+    const std::size_t max_sz = std::numeric_limits<std::size_t>::max();
+    if (synapse::aligned_alloc_64(max_sz) != nullptr ||
+        synapse::aligned_alloc_64(max_sz - 10) != nullptr) {
+        std::cerr << "[FAIL] aligned_allocator: overflowing size must return nullptr\n";
         return false;
     }
     synapse::aligned_free_64(nullptr);
@@ -129,18 +132,66 @@ bool test_stream_and_memory_harness() {
         std::cerr << "[FAIL] stream_harness: invalid STREAM bandwidth result\n";
         return false;
     }
+
+    // Invalid parameter edge cases must throw cleanly without leaking.
+    auto expect_invalid_arg = [](auto fn, const char* label) {
+        try {
+            fn();
+            std::cerr << "[FAIL] stream_harness: expected invalid_argument for " << label << "\n";
+            return false;
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+    };
+    if (!expect_invalid_arg([] { (void)synapse::bench::run_stream_benchmark(0, 1, 0, 1); }, "array_bytes=0") ||
+        !expect_invalid_arg([] { (void)synapse::bench::run_stream_benchmark(7, 1, 0, 1); }, "array_bytes=7") ||
+        !expect_invalid_arg([] { (void)synapse::bench::run_stream_benchmark(64, 1, 0, 0); }, "iterations=0") ||
+        !expect_invalid_arg([] { (void)synapse::bench::run_stream_benchmark(64, 1, 0, -1); }, "iterations=-1")) {
+        return false;
+    }
+
+    // More threads than elements clamps safely; negative warmup clamps to 0.
+    const auto clamped = synapse::bench::run_stream_benchmark(sizeof(double), 4, -5, 1);
+    if (clamped.threads != 1 || clamped.array_bytes != sizeof(double)) {
+        std::cerr << "[FAIL] stream_harness: failed to clamp threads to n\n";
+        return false;
+    }
+
+    // Non-divisible element count exercises remainder chunk partitioning.
+    const auto uneven = synapse::bench::run_stream_benchmark(10 * sizeof(double), 3, 0, 1);
+    if (uneven.threads != 3 || uneven.array_bytes != 10 * sizeof(double)) {
+        std::cerr << "[FAIL] stream_harness: uneven chunk partitioning failed\n";
+        return false;
+    }
+
     return true;
 }
 
 }  // namespace
 
-int main() {
+int main(int argc, char* argv[]) {
+    if (argc == 4 && std::string_view(argv[1]) == "--parity") {
+        try {
+            if (!verify_tier1_fixture(argv[2], argv[3])) {
+                return 1;
+            }
+            std::cout << "[PASS] Tier 1 PyTorch fixture parity passed.\n";
+            return 0;
+        } catch (const std::exception& e) {
+            std::cerr << "[FAIL] Tier 1 parity exception: " << e.what() << "\n";
+            return 1;
+        }
+    }
+
     bool ok = true;
     ok &= test_scalar_kernel_stub();
-    ok &= test_existing_tensor_smoke();
     ok &= test_aligned_allocator();
     ok &= test_logging_gate();
     ok &= test_stream_and_memory_harness();
+    ok &= run_arena_tensor_tests();
+    ok &= run_gguf_loader_tests();
+    ok &= run_model_state_tests();
+    ok &= run_ops_parity_tests();
 
     if (!ok) {
         return 1;

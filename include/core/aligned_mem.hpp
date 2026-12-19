@@ -15,16 +15,14 @@ namespace synapse {
 inline constexpr std::size_t kCacheLineAlignment = 64;
 
 inline void* aligned_alloc_64(std::size_t bytes) noexcept {
-    if (bytes == 0) {
+    if (bytes == 0 ||
+        bytes > std::numeric_limits<std::size_t>::max() - (kCacheLineAlignment - 1)) {
         return nullptr;
     }
 
 #if defined(_WIN32)
     return _aligned_malloc(bytes, kCacheLineAlignment);
 #else
-    if (bytes > std::numeric_limits<std::size_t>::max() - (kCacheLineAlignment - 1)) {
-        return nullptr;
-    }
     const std::size_t rounded =
         (bytes + (kCacheLineAlignment - 1)) & ~(kCacheLineAlignment - 1);
     return std::aligned_alloc(kCacheLineAlignment, rounded);
